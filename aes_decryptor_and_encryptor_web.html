@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<link href="lock.png" rel="icon" type="image/png">
+<title>AES Encryption Tool</title>
+
+<style>
+:root{--bg:#EAF2FB;--box:#fff;--text:#0F2A5C;--border:#93B5E8;--ok:#15803D;--bad:#B91C1C;color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media(prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0B1833;--box:#12244A;--text:#DCE8FF;--border:#35569A;--ok:#4ADE80;--bad:#FCA5A5;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#0B1833;--box:#12244A;--text:#DCE8FF;--border:#35569A;--ok:#4ADE80;--bad:#FCA5A5;color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:15px "Segoe UI",system-ui,sans-serif}
+header{background:#1E3A8A;color:#fff;text-align:center;padding:16px;font-size:22px;font-weight:700}
+main{max-width:620px;margin:auto;padding:16px 20px 32px}
+label{display:block;font-weight:700;margin:14px 0 4px}
+textarea,input{width:100%;background:var(--box);color:var(--text);border:2px solid var(--border);padding:8px;font:14px Consolas,monospace}
+textarea{height:96px;resize:vertical}
+textarea:focus,input:focus{outline:0;border-color:#2563EB}
+.row{display:flex;gap:8px}
+button{border:0;background:#2563EB;color:#fff;font:700 15px "Segoe UI",system-ui,sans-serif;padding:9px 28px;cursor:pointer}
+button:hover,button:focus-visible{background:#1E40AF}
+button:disabled{opacity:.6;cursor:wait}
+.act{display:block;margin:14px auto 0}
+#show{background:#475569;padding:0 14px}
+#dec{background:#0284C7}
+#show:hover,#dec:hover{background:#1E40AF}
+#count{margin:4px 0;color:var(--bad)}
+#msg{min-height:22px;text-align:center;font-weight:700;margin:12px 0 0;color:var(--bad)}
+</style>
+</head>
+<body>
+<header>🔒 AES Encryption Tool</header>
+<main>
+<label for="plain">Plaintext message</label>
+<textarea id="plain"></textarea>
+<label for="key">Secret key (minimum 16 characters)</label>
+<div class="row"><input id="key" type="password" autocomplete="off"><button id="show">Show</button></div>
+<p id="count"></p>
+<button class="act" id="enc">Encrypt</button>
+<label for="cipher">Ciphertext</label>
+<textarea id="cipher"></textarea>
+<button class="act" id="dec">Decrypt</button>
+<p id="msg" role="status"></p>
+<label for="result">Decrypted message</label>
+<textarea id="result" readonly></textarea>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+/* CORE */
+function keyBytes(s){
+  const c=Array.from(s,ch=>ch.codePointAt(0));
+  if(c.some(n=>n>255)) throw new Error("KEYCHARS");
+  return Uint8Array.from(c);
+}
+async function makeKey(password,salt){
+  const base=await crypto.subtle.importKey("raw",keyBytes(password),"PBKDF2",false,["deriveKey"]);
+  return crypto.subtle.deriveKey({name:"PBKDF2",salt,iterations:100000,hash:"SHA-1"},base,{name:"AES-GCM",length:256},false,["encrypt","decrypt"]);
+}
+async function encrypt(text,password){
+  const salt=crypto.getRandomValues(new Uint8Array(16)), nonce=crypto.getRandomValues(new Uint8Array(16));
+  const out=new Uint8Array(await crypto.subtle.encrypt({name:"AES-GCM",iv:nonce},await makeKey(password,salt),new TextEncoder().encode(text)));
+  const data=[...salt,...nonce,...out.slice(-16),...out.slice(0,-16)];
+  return btoa(data.map(b=>String.fromCharCode(b)).join(""));
+}
+async function decrypt(b64,password){
+  const d=Uint8Array.from(atob(b64),c=>c.charCodeAt(0));
+  const joined=new Uint8Array([...d.slice(48),...d.slice(32,48)]);
+  const plain=await crypto.subtle.decrypt({name:"AES-GCM",iv:d.slice(16,32)},await makeKey(password,d.slice(0,16)),joined);
+  return new TextDecoder("utf-8",{fatal:true,ignoreBOM:true}).decode(plain);
+}
+/* UI */
+function counter(){
+  const k=$("key").value, n=[...k].length, bits=new TextEncoder().encode(k).length*8;
+  $("count").textContent=`${n} characters  |  ${bits} bits  (${n>=16?"OK":16-n+" more needed"})`;
+  $("count").style.color=n>=16?"var(--ok)":"var(--bad)";
+}
+const say=t=>$("msg").textContent=t;
+async function run(action){
+  say("");
+  const key=$("key").value;
+  if([...key].length<16) return say("The key must be at least 16 characters (128 bits).");
+  if(action==="enc"&&!$("plain").value) return say("Please enter a message to encrypt.");
+  $("enc").disabled=$("dec").disabled=true;
+  try{
+    if(action==="enc"){$("cipher").value=await encrypt($("plain").value,key);$("result").value="";}
+    else $("result").value=await decrypt($("cipher").value.trim(),key);
+  }catch(e){
+    say(e.message==="KEYCHARS"?"Use standard letters, numbers and symbols in the key.":action==="enc"?"Encryption failed in this browser.":"Wrong key, or the ciphertext is invalid.");
+  }
+  $("enc").disabled=$("dec").disabled=false;
+}
+$("key").oninput=counter;
+$("enc").onclick=()=>run("enc");
+$("dec").onclick=()=>run("dec");
+$("show").onclick=()=>{const h=$("key").type==="password";$("key").type=h?"text":"password";$("show").textContent=h?"Hide":"Show";};
+counter();
+</script>
+</body>
+</html>
